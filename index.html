@@ -825,7 +825,9 @@ canvas{display:none;}
   }
   function preQueueHtml(d){
     var a = Math.max(0, Number(d.action) || 0), t = Math.max(0, Number(d.today) || 0), r = Math.max(0, Number(d.reserved) || 0);
+    var o = Math.max(0, Number(d.close_overdue) || 0);   // ชุด D 26 พ.ย. 69: คิวเลยวันนัดแล้วยังไม่ปิด (server เก่าไม่ส่งคีย์ = 0 = เหมือนเดิม)
     var rows = [], G = queueGroupFromBadge(d), now = Date.now();
+    if (o) rows.push("<b>⚠️ มีคิวเลยวันนัดแล้วยังไม่ปิด " + o + " คิว</b> — หลังเช็กอิน กดปุ่มเปิดหน้าคิว แล้วบันทึกผลให้เรียบร้อย");
     if (a) rows.push("🔔 คิวค้างรอคุณดำเนินการ <b>" + a + " คิว</b>");
     if (t) rows.push("📅 วันนี้มีนัดคิวออนไลน์ (ยืนยันแล้ว) <b>" + t + " คิว</b> เริ่ม 09:00 น.");
     if (G) {
@@ -1540,12 +1542,13 @@ canvas{display:none;}
   function queueAlertRender(el, ctx){
     var c = ctx.counts;
     el.className = "queue-alert hidden";
-    if (!c || (!c.action && !c.today && !c.reserved)) { el.innerHTML = ""; return; }   // ไม่มีคิว = ไม่แสดงกล่อง
+    if (!c || (!c.action && !c.today && !c.reserved && !c.overdue)) { el.innerHTML = ""; return; }   // ไม่มีคิว = ไม่แสดงกล่อง
 
     var html;
-    if (c.action || c.today) {
+    if (c.action || c.today || c.overdue) {
       // มีคิวของตัวเองแล้ว → กล่องน้ำเงินเดิม + ปุ่มเข้าหน้าจัดการคิว
       html = "<div class='qa-title'>📥 คิวจองออนไลน์ของคุณ</div>";
+      if (c.overdue) html += queueOverdueHtml(c);
       if (c.action) html += "🔔 มีคิวรอคุณดำเนินการ <b>" + c.action + " คิว</b> — กดรับ / ถามข้อมูล / ยืนยันรับคิว<br>";
       if (c.today) html += "📅 วันนี้มีนัดคิวออนไลน์ (ยืนยันแล้ว) <b>" + c.today + " คิว</b> เริ่ม 09:00 น.<br>";
       html += "<a class='qa-btn' href='https://booking.rayongimm.link/queue.html' target='_blank' rel='noopener'>เปิดหน้าจัดการคิวออนไลน์ →</a>";
@@ -1557,6 +1560,17 @@ canvas{display:none;}
       el.className = "queue-alert pending";
     }
     el.innerHTML = html + queueFooter(ctx);
+  }
+  // ชุด D 26 พ.ย. 69: บรรทัดเตือนคิวเลยวันนัดแล้วยังไม่ปิด (ใช้คลาสเดิม qa-title ให้เด่นกว่าบรรทัดอื่น)
+  function queueOverdueHtml(c){
+    var h = "<div class='qa-title'>⚠️ มีคิวเลยวันนัดแล้วยังไม่ปิด " + c.overdue + " คิว</div>กรุณากดปุ่มด้านล่าง เปิดหน้าคิว แล้วบันทึกผลให้เรียบร้อย<br>";
+    var L = c.overdueList || [];
+    L.slice(0, 3).forEach(function(q){
+      var n = Number(q.days_past_appt);
+      h += "• คิว <b>" + escapeHtml(q.ref || "-") + "</b>" + (n > 0 ? " เลยนัดมา " + n + " วัน" : "") + "<br>";
+    });
+    if (L.length > 3) h += "• และอีก " + (L.length - 3) + " คิว<br>";
+    return h;
   }
   function queueBadgeError(el){
     el.className = "queue-alert pending";
@@ -1573,7 +1587,8 @@ canvas{display:none;}
     sb.rpc("do_officer_queue_badge", { p_officer_id: officerId }).then(function(res){
       if (!queueIsCurrent(ctx)) return;
       if (res.error || !res.data || res.data.ok !== true) { queueBadgeError(el); return; }
-      ctx.counts = { action: Math.max(0, Number(res.data.action) || 0), today: Math.max(0, Number(res.data.today) || 0), reserved: Math.max(0, Number(res.data.reserved) || 0) };
+      ctx.counts = { action: Math.max(0, Number(res.data.action) || 0), today: Math.max(0, Number(res.data.today) || 0), reserved: Math.max(0, Number(res.data.reserved) || 0),
+        overdue: Math.max(0, Number(res.data.close_overdue) || 0) };   // ชุด D: ไม่มีคีย์ = 0
       ctx.cutoff = res.data.assign_after || "08:45";
       ctx.updated = new Date().toLocaleTimeString("th-TH", { timeZone: "Asia/Bangkok" });
       ctx.lastAt = Date.now();
@@ -1581,7 +1596,7 @@ canvas{display:none;}
       var c = ctx.counts, G = ctx.group, groupOpen = !!(G && queueGroupOpen(G));
       // ตรวจซ้ำเฉพาะคนที่มีคิว/มีคิวที่กันไว้ (หรือมีคิวกลุ่มรอกดรับ) และยังไม่ถึงเพดาน
       if (ctx.pin && !queuePollOver(ctx) && !queueAlertTimer) {
-        if (c.action || c.today || c.reserved) ctx.polling = true;
+        if (c.action || c.today || c.reserved || c.overdue) ctx.polling = true;
         if (groupOpen && G.waiting > 0) G.polling = true;
         if (ctx.polling || (G && G.polling)) queueAlertTimer = setInterval(function(){ refreshQueueAlerts("tick"); }, 60000);
       }
@@ -1623,7 +1638,8 @@ canvas{display:none;}
       var queues = res.data.queues || [], today = new Date().toLocaleDateString("sv-SE", { timeZone: "Asia/Bangkok" });
       var nAction = queues.filter(function(q){ return q.status === "assigned" || q.status === "claimed"; }).length;
       var nToday = queues.filter(function(q){ return q.status === "confirmed" && (q.is_today === true || q.date === today); }).length;
-      ctx.counts = { action: nAction, today: nToday, reserved: (nAction || nToday) ? 0 : ctx.counts.reserved };
+      var over = queues.filter(function(q){ return q.close_overdue === true; }).sort(function(x, y){ return (Number(y.days_past_appt) || 0) - (Number(x.days_past_appt) || 0); });
+      ctx.counts = { action: nAction, today: nToday, reserved: (nAction || nToday) ? 0 : ctx.counts.reserved, overdue: over.length, overdueList: over };
       ctx.failed = false;
       ctx.updated = new Date().toLocaleTimeString("th-TH", { timeZone: "Asia/Bangkok" });
     }).catch(function(){ ctx.failed = true; }).then(function(){
@@ -1631,7 +1647,7 @@ canvas{display:none;}
       if (!queueIsCurrent(ctx)) return;
       var c = ctx.counts;
       if (ctx.authExpired || queuePollOver(ctx)) queuePollEnd(ctx);   // PIN ใช้ไม่ได้ / ครบเพดาน
-      else if (!c.action && !c.today && !c.reserved) {   // ไม่มีอะไรต้องรอ — ถ้าคิวกลุ่มยังรอกดรับอยู่ ตรวจเฉพาะคิวกลุ่มต่อ
+      else if (!c.action && !c.today && !c.reserved && !c.overdue) {   // ไม่มีอะไรต้องรอ — ถ้าคิวกลุ่มยังรอกดรับอยู่ ตรวจเฉพาะคิวกลุ่มต่อ
         ctx.polling = false;
         if (!(ctx.group && ctx.group.polling)) queuePollEnd(ctx);
       }
